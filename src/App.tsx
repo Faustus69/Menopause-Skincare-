@@ -22,7 +22,7 @@ import SkinProfilerScreen from './components/SkinProfilerScreen';
 import WelcomeScreen from './components/WelcomeScreen';
 import RoutineBuilderScreen from './components/RoutineBuilderScreen';
 import HeaderMenu from './components/HeaderMenu';
-import AuthScreen from './components/AuthScreen';
+import AuthScreen, { AuthSuccessInfo } from './components/AuthScreen';
 import AccessPendingScreen from './components/AccessPendingScreen';
 import { Screen, UserProfile, RoutineState, RoutineSlot } from './types';
 import { onAuthStateChanged, User } from 'firebase/auth';
@@ -35,7 +35,8 @@ import {
   resetGuestAccountData,
   redeemGuestInvite,
   getStoredGuestPass,
-  clearStoredGuestPass
+  clearStoredGuestPass,
+  completeGoogleRedirectSignIn
 } from './firebase';
 
 export default function App() {
@@ -46,6 +47,7 @@ export default function App() {
 
   // Firebase Auth & Customer Access State
   const [currentUser, setCurrentUser] = useState<User | null>(null);
+  const [emailVerified, setEmailVerified] = useState<boolean>(false);
   const [userAccount, setUserAccount] = useState<any>(null);
   const [authLoading, setAuthLoading] = useState(true);
   const [isServerVerifiedGuest, setIsServerVerifiedGuest] = useState(false);
@@ -56,6 +58,8 @@ export default function App() {
   const isRedeemingInviteRef = React.useRef<boolean>(false);
   const [inviteProcessing, setInviteProcessing] = useState<boolean>(() => Boolean(pendingInviteTokenRef.current));
   const [inviteError, setInviteError] = useState<string | null>(null);
+  const [authNotice, setAuthNotice] = useState<string | null>(null);
+  const [pendingVerificationNotice, setPendingVerificationNotice] = useState<string | null>(null);
 
   const isRefreshingRef = React.useRef(false);
 
@@ -97,9 +101,9 @@ export default function App() {
       // 2. Force refresh security token to obtain latest email_verified claim
       const idToken = await auth.currentUser.getIdToken(true);
       
-      // 3. Create a new user snapshot to guarantee React re-renders with updated emailVerified
-      const clonedUser = Object.assign(Object.create(Object.getPrototypeOf(auth.currentUser)), auth.currentUser);
-      setCurrentUser(clonedUser);
+      // 3. Keep the genuine Firebase User instance and update emailVerified React state
+      setCurrentUser(auth.currentUser);
+      setEmailVerified(Boolean(auth.currentUser.emailVerified));
 
       // 4. Fetch the latest user profile from Firestore
       const profileDoc = await ensureUserProfileDoc(auth.currentUser);
@@ -176,8 +180,36 @@ export default function App() {
   }, [refreshUserAccount, recheckGuestAccess]);
 
   React.useEffect(() => {
+    let cancelled = false;
+    completeGoogleRedirectSignIn().then((res) => {
+      if (cancelled) return;
+      if (res.user) {
+        setCurrentUser(res.user);
+        setEmailVerified(Boolean(res.user.emailVerified));
+        if (res.profile) {
+          setUserAccount(res.profile);
+        }
+        setAuthNotice(null);
+        const redirectUserPaid = Boolean(
+          isOwnerUser(res.user) ||
+          isGuestUser(res.user) ||
+          res.profile?.isPaid === true
+        );
+        setCurrentScreen(redirectUserPaid ? 'home' : 'access_pending');
+      } else if (res.error) {
+        setAuthNotice(res.error);
+        setCurrentScreen('auth');
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  React.useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, async (user) => {
       setCurrentUser(user);
+      setEmailVerified(Boolean(user?.emailVerified));
       if (user) {
         try {
           const profileDoc = await ensureUserProfileDoc(user);
@@ -196,6 +228,7 @@ export default function App() {
       } else {
         setUserAccount(null);
         setIsServerVerifiedGuest(false);
+        setPendingVerificationNotice(null);
       }
       setAuthLoading(false);
     });
@@ -519,16 +552,31 @@ export default function App() {
     if (currentScreen === 'auth') {
       return (
         <AuthScreen 
-          onSuccess={() => {
+          onSuccess={(info?: AuthSuccessInfo) => {
             setInviteError(null);
-            if (isAccountPaid) {
+            setAuthNotice(null);
+            const signedInUser = info?.user || auth.currentUser || currentUser;
+            if (info?.profile) {
+              setUserAccount(info.profile);
+            }
+            if (signedInUser) {
+              setEmailVerified(Boolean(signedInUser.emailVerified));
+            }
+            setPendingVerificationNotice(info?.verificationNotice || null);
+            const resolvedPaid = Boolean(
+              isAccountPaid ||
+              isOwnerUser(signedInUser) ||
+              isGuestUser(signedInUser) ||
+              (!signedInUser?.isAnonymous && info?.profile?.isPaid === true)
+            );
+            if (resolvedPaid) {
               navigateTo('home');
             } else {
               navigateTo('access_pending');
             }
           }}
           onBackToWelcome={() => navigateTo('welcome')}
-          initialNotice={inviteError}
+          initialNotice={inviteError || authNotice}
         />
       );
     }
@@ -537,9 +585,24 @@ export default function App() {
     if (!currentUser || (currentUser.isAnonymous && !isAccountPaid)) {
       return (
         <AuthScreen 
-          onSuccess={() => {
+          onSuccess={(info?: AuthSuccessInfo) => {
             setInviteError(null);
-            if (isAccountPaid) {
+            setAuthNotice(null);
+            const signedInUser = info?.user || auth.currentUser || currentUser;
+            if (info?.profile) {
+              setUserAccount(info.profile);
+            }
+            if (signedInUser) {
+              setEmailVerified(Boolean(signedInUser.emailVerified));
+            }
+            setPendingVerificationNotice(info?.verificationNotice || null);
+            const resolvedPaid = Boolean(
+              isAccountPaid ||
+              isOwnerUser(signedInUser) ||
+              isGuestUser(signedInUser) ||
+              (!signedInUser?.isAnonymous && info?.profile?.isPaid === true)
+            );
+            if (resolvedPaid) {
               navigateTo('home');
             } else {
               navigateTo('access_pending');
@@ -548,6 +611,7 @@ export default function App() {
           onBackToWelcome={() => navigateTo('welcome')}
           initialNotice={
             inviteError ||
+            authNotice ||
             (currentUser?.isAnonymous && !authLoading
               ? 'Your guest invitation link is no longer active. Please ask WiseBloom for a new link or sign in with your account.'
               : null)
@@ -561,6 +625,8 @@ export default function App() {
       return (
         <AccessPendingScreen 
           user={currentUser}
+          emailVerified={emailVerified}
+          initialEmailNotice={pendingVerificationNotice}
           onRefreshStatus={refreshUserAccount}
         />
       );

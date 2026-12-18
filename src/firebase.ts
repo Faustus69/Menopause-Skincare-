@@ -9,6 +9,9 @@ import {
   signInAnonymously,
   sendEmailVerification,
   sendPasswordResetEmail,
+  signInWithRedirect,
+  getRedirectResult,
+  ActionCodeSettings,
   User
 } from 'firebase/auth';
 import { 
@@ -35,6 +38,49 @@ export const OWNER_EMAIL = 'needthis2027@gmail.com';
 // WiseBloom permanent complimentary guest account email (legacy shared guest)
 export const GUEST_EMAIL = 'guest@wisebloom.co.uk';
 const GUEST_PASS_STORAGE_PREFIX = 'wb_guest_pass_';
+const GOOGLE_REDIRECT_PENDING_KEY = 'wb_google_redirect_pending';
+const AUTHORIZED_APP_URL = 'https://app.wisebloom.co.uk';
+
+const getActionCodeSettings = (): ActionCodeSettings | undefined => {
+  if (typeof window === 'undefined') return undefined;
+  const hostname = window.location.hostname.toLowerCase();
+  const isAuthorizedOrigin =
+    hostname === 'app.wisebloom.co.uk' ||
+    hostname === 'wisebloom.co.uk' ||
+    hostname === 'localhost' ||
+    hostname === '127.0.0.1';
+  const url = isAuthorizedOrigin ? window.location.origin : AUTHORIZED_APP_URL;
+  return {
+    url,
+    handleCodeInApp: false
+  };
+};
+
+const isContinueUriError = (err: any): boolean => {
+  const code = err?.code || '';
+  return (
+    code === 'auth/unauthorized-continue-uri' ||
+    code === 'auth/invalid-continue-uri' ||
+    code === 'auth/missing-continue-uri'
+  );
+};
+
+const sendVerificationEmailSafely = async (user: User): Promise<void> => {
+  const actionCodeSettings = getActionCodeSettings();
+  if (!actionCodeSettings) {
+    await sendEmailVerification(user);
+    return;
+  }
+  try {
+    await sendEmailVerification(user, actionCodeSettings);
+  } catch (err: any) {
+    if (isContinueUriError(err)) {
+      await sendEmailVerification(user);
+      return;
+    }
+    throw err;
+  }
+};
 
 export const getStoredGuestPass = (uid?: string | null): string | null => {
   if (!uid) return null;
@@ -166,6 +212,21 @@ export function getAuthErrorMessage(error: any): string {
   if (code === 'auth/popup-closed-by-user') {
     return 'Sign-in was cancelled.';
   }
+  if (code === 'auth/popup-blocked') {
+    return 'Sign-in popup was blocked by your browser. Please allow popups for this site or sign in with your email and password.';
+  }
+  if (code === 'auth/cancelled-popup-request') {
+    return 'Sign-in was interrupted by another sign-in window. Please try again.';
+  }
+  if (code === 'auth/account-exists-with-different-credential') {
+    return 'An account already exists with this email address using a different sign-in method. Please sign in with your email and password.';
+  }
+  if (code === 'auth/unauthorized-domain') {
+    return 'This web address is not authorised for sign-in in Firebase Authentication. Please open https://app.wisebloom.co.uk.';
+  }
+  if (code === 'auth/operation-not-supported-in-this-environment') {
+    return 'Google pop-up sign-in is not supported in this browser view. Please open https://app.wisebloom.co.uk in Safari or Chrome, or sign in with email and password.';
+  }
   if (code === 'auth/network-request-failed') {
     return 'Network connection issue. Please check your internet connection.';
   }
@@ -180,21 +241,31 @@ export const registerWithEmail = async (email: string, password: string) => {
   const userCredential = await createUserWithEmailAndPassword(auth, email.trim(), password);
   const user = userCredential.user;
 
-  // Send verification email automatically
+  // Send verification email and surface any error cleanly instead of pretending it succeeded
+  let verificationEmailSent = false;
+  let verificationError: string | null = null;
   try {
-    await sendEmailVerification(user);
-  } catch (verifyErr) {
+    await sendVerificationEmailSafely(user);
+    verificationEmailSent = true;
+  } catch (verifyErr: any) {
     console.warn('Could not send initial verification email:', verifyErr);
+    verificationError = getAuthErrorMessage(verifyErr);
   }
 
   // Ensure Firestore user document exists with paid status (owner is auto-approved)
+  let profile: any = null;
   try {
-    await ensureUserProfileDoc(user);
+    profile = await ensureUserProfileDoc(user);
   } catch (docErr) {
     console.warn('Could not create initial user profile document:', docErr);
   }
 
-  return user;
+  return {
+    user,
+    profile,
+    verificationEmailSent,
+    verificationError
+  };
 };
 
 /**
@@ -203,33 +274,139 @@ export const registerWithEmail = async (email: string, password: string) => {
 export const signInWithEmail = async (email: string, password: string) => {
   const userCredential = await signInWithEmailAndPassword(auth, email.trim(), password);
   const user = userCredential.user;
-  await ensureUserProfileDoc(user);
-  return user;
+  const profile = await ensureUserProfileDoc(user);
+  return { user, profile };
 };
 
 /**
  * Send password reset email
  */
 export const resetPassword = async (email: string) => {
-  await sendPasswordResetEmail(auth, email.trim());
+  const trimmedEmail = email.trim();
+  const actionCodeSettings = getActionCodeSettings();
+  if (!actionCodeSettings) {
+    await sendPasswordResetEmail(auth, trimmedEmail);
+    return;
+  }
+  try {
+    await sendPasswordResetEmail(auth, trimmedEmail, actionCodeSettings);
+  } catch (err: any) {
+    if (isContinueUriError(err)) {
+      await sendPasswordResetEmail(auth, trimmedEmail);
+      return;
+    }
+    throw err;
+  }
 };
 
 /**
  * Resend verification email to the current user
  */
-export const resendVerificationEmail = async (user: User) => {
-  await sendEmailVerification(user);
+export const resendVerificationEmail = async (user?: User | null) => {
+  const targetUser =
+    auth.currentUser && (!user || auth.currentUser.uid === user.uid)
+      ? auth.currentUser
+      : user;
+  if (!targetUser) {
+    throw new Error('Please sign in again before requesting a new verification link.');
+  }
+  await sendVerificationEmailSafely(targetUser);
 };
 
 /**
- * Sign in with Google provider
+ * Sign in with Google provider (popup primary, with safe redirect fallback for custom domain)
  */
-export const signInWithGoogle = async () => {
+export const signInWithGoogle = async (): Promise<{
+  user: User | null;
+  profile: any;
+  redirected: boolean;
+}> => {
   const provider = new GoogleAuthProvider();
-  const userCredential = await signInWithPopup(auth, provider);
-  const user = userCredential.user;
-  await ensureUserProfileDoc(user);
-  return user;
+  provider.setCustomParameters({ prompt: 'select_account' });
+
+  try {
+    const userCredential = await signInWithPopup(auth, provider);
+    const user = userCredential.user;
+    const profile = await ensureUserProfileDoc(user);
+    return { user, profile, redirected: false };
+  } catch (err: any) {
+    const code = err?.code || '';
+    const isTopLevelWindow = typeof window !== 'undefined' && window.self === window.top;
+    const canFallbackToRedirect =
+      isTopLevelWindow &&
+      (code === 'auth/popup-blocked' || code === 'auth/operation-not-supported-in-this-environment');
+
+    if (canFallbackToRedirect) {
+      try {
+        sessionStorage.setItem(GOOGLE_REDIRECT_PENDING_KEY, String(Date.now()));
+      } catch {
+        // Ignore sessionStorage errors
+      }
+      await signInWithRedirect(auth, provider);
+      return { user: null, profile: null, redirected: true };
+    }
+
+    throw err;
+  }
+};
+
+/**
+ * Complete any pending Google redirect sign-in on page load.
+ * Also detects if third-party storage partitioning prevented a cross-origin redirect from returning a session.
+ */
+export const completeGoogleRedirectSignIn = async (): Promise<{
+  user: User | null;
+  profile: any;
+  error: string | null;
+}> => {
+  let pendingTimestamp: number | null = null;
+  try {
+    const raw = sessionStorage.getItem(GOOGLE_REDIRECT_PENDING_KEY);
+    if (raw) {
+      const parsed = Number(raw);
+      if (Number.isFinite(parsed) && Date.now() - parsed < 5 * 60 * 1000) {
+        pendingTimestamp = parsed;
+      }
+    }
+  } catch {
+    // Ignore sessionStorage errors
+  }
+
+  try {
+    const result = await getRedirectResult(auth);
+    try {
+      sessionStorage.removeItem(GOOGLE_REDIRECT_PENDING_KEY);
+    } catch {
+      // Ignore sessionStorage errors
+    }
+
+    if (result?.user) {
+      const profile = await ensureUserProfileDoc(result.user);
+      return { user: result.user, profile, error: null };
+    }
+
+    if (pendingTimestamp && !auth.currentUser) {
+      return {
+        user: null,
+        profile: null,
+        error:
+          'Google sign-in could not complete in this browser because popups or cross-site cookies are restricted. Please allow popups for this site or sign in with your email and password.'
+      };
+    }
+
+    return { user: null, profile: null, error: null };
+  } catch (err: any) {
+    try {
+      sessionStorage.removeItem(GOOGLE_REDIRECT_PENDING_KEY);
+    } catch {
+      // Ignore sessionStorage errors
+    }
+    return {
+      user: null,
+      profile: null,
+      error: getAuthErrorMessage(err)
+    };
+  }
 };
 
 /**

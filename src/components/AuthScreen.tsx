@@ -19,6 +19,7 @@ import {
   ChevronLeft,
   ChevronRight
 } from 'lucide-react';
+import { User } from 'firebase/auth';
 import { 
   signInWithEmail, 
   registerWithEmail, 
@@ -27,8 +28,15 @@ import {
   getAuthErrorMessage 
 } from '../firebase';
 
+export interface AuthSuccessInfo {
+  user?: User | null;
+  profile?: any;
+  verificationEmailSent?: boolean;
+  verificationNotice?: string | null;
+}
+
 interface AuthScreenProps {
-  onSuccess: () => void;
+  onSuccess: (info?: AuthSuccessInfo) => void;
   onBackToWelcome?: () => void;
   initialNotice?: string | null;
 }
@@ -66,8 +74,8 @@ export default function AuthScreen({ onSuccess, onBackToWelcome, initialNotice }
     }
     setLoading(true);
     try {
-      await signInWithEmail(email, password);
-      onSuccess();
+      const { user, profile } = await signInWithEmail(email, password);
+      onSuccess({ user, profile });
     } catch (err: any) {
       console.warn('Sign in notice:', err?.code || err?.message || err);
       setErrorMsg(getAuthErrorMessage(err));
@@ -94,9 +102,17 @@ export default function AuthScreen({ onSuccess, onBackToWelcome, initialNotice }
 
     setLoading(true);
     try {
-      await registerWithEmail(email, password);
-      setSuccessMsg('Account created! A verification link has been sent to your email.');
-      onSuccess();
+      const { user, profile, verificationEmailSent, verificationError } = await registerWithEmail(email, password);
+      if (verificationEmailSent) {
+        setSuccessMsg('Account created! A verification link has been sent to your email.');
+        onSuccess({ user, profile, verificationEmailSent: true, verificationNotice: null });
+      } else {
+        const notice = verificationError
+          ? `Your account was created, but we could not send the verification email yet: ${verificationError} You can tap Resend Link below.`
+          : 'Your account was created, but we could not confirm email delivery. Please tap Resend Link below.';
+        setErrorMsg(notice);
+        onSuccess({ user, profile, verificationEmailSent: false, verificationNotice: notice });
+      }
     } catch (err: any) {
       console.warn('Registration notice:', err?.code || err?.message || err);
       setErrorMsg(getAuthErrorMessage(err));
@@ -129,8 +145,10 @@ export default function AuthScreen({ onSuccess, onBackToWelcome, initialNotice }
     clearMessages();
     setLoading(true);
     try {
-      await signInWithGoogle();
-      onSuccess();
+      const result = await signInWithGoogle();
+      if (!result.redirected) {
+        onSuccess({ user: result.user, profile: result.profile });
+      }
     } catch (err: any) {
       console.warn('Google sign in notice:', err?.code || err?.message || err);
       setErrorMsg(getAuthErrorMessage(err));

@@ -15,7 +15,7 @@ import {
   ShieldCheck
 } from 'lucide-react';
 import { User } from 'firebase/auth';
-import { logout, resendVerificationEmail } from '../firebase';
+import { logout, resendVerificationEmail, getAuthErrorMessage } from '../firebase';
 
 interface RefreshResult {
   emailVerified: boolean;
@@ -26,24 +26,35 @@ interface RefreshResult {
 
 interface AccessPendingScreenProps {
   user: User;
+  emailVerified?: boolean;
+  initialEmailNotice?: string | null;
   onRefreshStatus?: () => Promise<RefreshResult | null>;
 }
 
 export default function AccessPendingScreen({ 
   user,
+  emailVerified,
+  initialEmailNotice,
   onRefreshStatus
 }: AccessPendingScreenProps) {
   const [resendingEmail, setResendingEmail] = useState(false);
-  const [emailNotice, setEmailNotice] = useState<string | null>(null);
+  const [emailNotice, setEmailNotice] = useState<string | null>(initialEmailNotice || null);
+  const isEmailVerified = typeof emailVerified === 'boolean' ? emailVerified : user.emailVerified;
+
+  React.useEffect(() => {
+    if (initialEmailNotice) {
+      setEmailNotice(initialEmailNotice);
+    }
+  }, [initialEmailNotice]);
 
   // Trigger silent refresh once on initial mount only
   const hasCheckedMount = React.useRef(false);
   React.useEffect(() => {
-    if (onRefreshStatus && !user.emailVerified && !hasCheckedMount.current) {
+    if (onRefreshStatus && !isEmailVerified && !hasCheckedMount.current) {
       hasCheckedMount.current = true;
       onRefreshStatus().catch(() => {});
     }
-  }, [onRefreshStatus, user.emailVerified]);
+  }, [onRefreshStatus, isEmailVerified]);
 
   const handleResend = async () => {
     try {
@@ -52,11 +63,12 @@ export default function AccessPendingScreen({
       await resendVerificationEmail(user);
       setEmailNotice('A fresh verification link has been sent to your email.');
     } catch (err: any) {
+      const code = err?.code || '';
       const msg = err?.message || '';
-      if (msg.includes('too-many-requests')) {
+      if (code === 'auth/too-many-requests' || msg.includes('too-many-requests')) {
         setEmailNotice('A verification email was recently dispatched. Please check your inbox or wait a moment.');
       } else {
-        setEmailNotice('Could not send verification email: ' + (err?.message || 'Please try again later.'));
+        setEmailNotice('Could not send verification email: ' + getAuthErrorMessage(err));
       }
     } finally {
       setResendingEmail(false);
@@ -115,7 +127,7 @@ export default function AccessPendingScreen({
                 <Mail className="w-3.5 h-3.5 text-[#556953]" />
                 Email Status
               </span>
-              {user.emailVerified ? (
+              {isEmailVerified ? (
                 <span className="inline-flex items-center gap-1 text-[10px] sm:text-[11px] text-emerald-700 font-bold shrink-0 bg-emerald-50 px-2 py-0.5 rounded-full border border-emerald-200">
                   <CheckCircle2 className="w-3 h-3 text-emerald-600" /> Verified
                 </span>
@@ -126,9 +138,9 @@ export default function AccessPendingScreen({
               )}
             </div>
 
-            {user.emailVerified ? (
+            {isEmailVerified ? (
               <p className="text-[11px] text-emerald-800 leading-snug mt-1">
-                Your email address has been verified. Complete your purchase below to activate your lifetime access.
+                Your email address has been verified. Complete your purchase below so we can activate your lifetime access.
               </p>
             ) : (
               <div className="mt-2 pt-2 border-t border-[#F0ECE2] flex flex-wrap items-center justify-between gap-1.5">
@@ -158,21 +170,24 @@ export default function AccessPendingScreen({
               <span>Full App Access</span>
             </div>
             <p className="text-[11px] text-[#2F442E]/90 leading-relaxed">
-              Access to the Barrier Profiler, Ingredient A–Z Decoder, and Routine Builder unlocks automatically for verified purchasers.
+              Access to the Barrier Profiler, Ingredient A–Z Decoder, and Routine Builder is enabled for purchasers once payment is confirmed.
             </p>
           </div>
 
-          {/* Primary Action Button: Link to WiseBloom */}
+          {/* Primary Action Button: Stripe Checkout */}
           <div className="w-full">
             <a
-              href="https://wisebloom.co.uk"
+              href="https://buy.stripe.com/7sY3cu6cn9MC97afr49fW00"
               target="_blank"
               rel="noopener noreferrer"
               className="w-full bg-[#67795E] hover:bg-[#5A6A52] text-white py-3.5 px-4 rounded-xl font-medium text-xs tracking-wider uppercase transition-all shadow-sm flex items-center justify-center gap-2 cursor-pointer text-center"
             >
-              <span>Unlock Access on WiseBloom</span>
+              <span>Buy Lifetime Access – £12</span>
               <ExternalLink className="w-3.5 h-3.5 shrink-0" />
             </a>
+            <p className="mt-2.5 text-[11px] text-[#556953] leading-relaxed">
+              One payment. Lifetime access. No subscription. Your account will be activated within 24 hours of payment. Please use the same email address at checkout as you used to register.
+            </p>
           </div>
 
           {/* Sign Out */}
