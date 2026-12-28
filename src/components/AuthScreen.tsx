@@ -31,8 +31,6 @@ import {
 export interface AuthSuccessInfo {
   user?: User | null;
   profile?: any;
-  verificationEmailSent?: boolean;
-  verificationNotice?: string | null;
 }
 
 interface AuthScreenProps {
@@ -102,18 +100,9 @@ export default function AuthScreen({ onSuccess, onBackToWelcome, initialNotice }
 
     setLoading(true);
     try {
-      const { user, profile, verificationEmailSent, verificationError } = await registerWithEmail(email, password);
-      if (verificationEmailSent) {
-        const notice = 'Account created! Google accepted your verification email request. Check your inbox and spam folder, then verify your email.';
-        setSuccessMsg(notice);
-        onSuccess({ user, profile, verificationEmailSent: true, verificationNotice: notice });
-      } else {
-        const notice = verificationError
-          ? `Your account was created, but we could not request the verification email: ${verificationError}`
-          : 'Your account was created, but we could not confirm the verification email request. Please wait before trying Resend Link.';
-        setErrorMsg(notice);
-        onSuccess({ user, profile, verificationEmailSent: false, verificationNotice: notice });
-      }
+      const { user, profile } = await registerWithEmail(email, password);
+      setSuccessMsg('Account created! You can now purchase lifetime access.');
+      onSuccess({ user, profile });
     } catch (err: any) {
       console.warn('Registration notice:', err?.code || err?.message || err);
       setErrorMsg(getAuthErrorMessage(err));

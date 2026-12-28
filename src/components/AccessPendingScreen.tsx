@@ -9,97 +9,26 @@ import {
   Leaf, 
   Lock, 
   LogOut, 
-  CheckCircle2, 
   ExternalLink, 
-  Mail,
   ShieldCheck
 } from 'lucide-react';
 import { User } from 'firebase/auth';
-import { logout, resendVerificationEmail, getAuthErrorMessage } from '../firebase';
-
-interface RefreshResult {
-  emailVerified: boolean;
-  isPaid: boolean;
-  email: string | null;
-  timestamp: string;
-}
+import { logout } from '../firebase';
 
 interface AccessPendingScreenProps {
   user: User;
-  emailVerified?: boolean;
-  initialEmailNotice?: string | null;
-  onRefreshStatus?: () => Promise<RefreshResult | null>;
+  onRefreshStatus?: () => Promise<{ isPaid: boolean } | null>;
 }
 
-export default function AccessPendingScreen({ 
+export default function AccessPendingScreen({
   user,
-  emailVerified,
-  initialEmailNotice,
   onRefreshStatus
 }: AccessPendingScreenProps) {
-  const [resendingEmail, setResendingEmail] = useState(false);
-  const [emailNotice, setEmailNotice] = useState<string | null>(initialEmailNotice || null);
   const [checkingStatus, setCheckingStatus] = useState(false);
   const [statusNotice, setStatusNotice] = useState<string | null>(null);
-  const [resendAvailableAt, setResendAvailableAt] = useState(0);
-  const [cooldownSeconds, setCooldownSeconds] = useState(0);
-  const resendInProgress = React.useRef(false);
   const checkInProgress = React.useRef(false);
-  const isEmailVerified = typeof emailVerified === 'boolean' ? emailVerified : user.emailVerified;
 
-  React.useEffect(() => {
-    if (initialEmailNotice) {
-      setEmailNotice(initialEmailNotice);
-    }
-  }, [initialEmailNotice]);
-
-  React.useEffect(() => {
-    if (!resendAvailableAt) return;
-    const remaining = () => Math.max(0, Math.ceil((resendAvailableAt - Date.now()) / 1000));
-    setCooldownSeconds(remaining());
-    const timer = window.setInterval(() => {
-      const seconds = remaining();
-      setCooldownSeconds(seconds);
-      if (seconds === 0) window.clearInterval(timer);
-    }, 1000);
-    return () => window.clearInterval(timer);
-  }, [resendAvailableAt]);
-
-  // Trigger silent refresh once on initial mount only
-  const hasCheckedMount = React.useRef(false);
-  React.useEffect(() => {
-    if (onRefreshStatus && !isEmailVerified && !hasCheckedMount.current) {
-      hasCheckedMount.current = true;
-      onRefreshStatus().catch(() => {});
-    }
-  }, [onRefreshStatus, isEmailVerified]);
-
-  const handleResend = async () => {
-    if (isEmailVerified || resendInProgress.current || Date.now() < resendAvailableAt) return;
-    resendInProgress.current = true;
-    setStatusNotice(null);
-    try {
-      setResendingEmail(true);
-      setEmailNotice(null);
-      await resendVerificationEmail(user);
-      setEmailNotice('Google accepted your request for a new verification email. Check your inbox and spam folder. Delivery may take a few minutes.');
-      setResendAvailableAt(Date.now() + 60_000);
-    } catch (err: any) {
-      const code = err?.code || '';
-      const msg = err?.message || '';
-      if (code === 'auth/too-many-requests' || msg.includes('too-many-requests')) {
-        setEmailNotice('Google has temporarily limited verification email requests. We cannot confirm that a new email was sent. Please wait before trying again.');
-        setResendAvailableAt(Date.now() + 5 * 60_000);
-      } else {
-        setEmailNotice('Could not send verification email: ' + getAuthErrorMessage(err));
-        setResendAvailableAt(Date.now() + 60_000);
-      }
-    } finally {
-      resendInProgress.current = false;
-      setResendingEmail(false);
-    }
-  };
-
+  // Existing customers who have already paid can retrieve their updated access.
   const handleCheckStatus = async () => {
     if (!onRefreshStatus || checkInProgress.current) return;
     checkInProgress.current = true;
@@ -108,15 +37,12 @@ export default function AccessPendingScreen({
     try {
       const result = await onRefreshStatus();
       if (!result) {
-        setStatusNotice('Could not check your verification status just now. Please try again in a moment.');
-      } else if (result.emailVerified) {
-        setEmailNotice(null);
-        setStatusNotice(null);
-      } else {
-        setStatusNotice('Your email is not verified yet. Open the verification link in your email, then check again.');
+        setStatusNotice('Could not check your access just now. Please try again in a moment.');
+      } else if (!result.isPaid) {
+        setStatusNotice('Your access has not been activated yet. If you have already paid, please allow up to 24 hours for activation.');
       }
     } catch {
-      setStatusNotice('Could not check your verification status just now. Please try again in a moment.');
+      setStatusNotice('Could not check your access just now. Please try again in a moment.');
     } finally {
       checkInProgress.current = false;
       setCheckingStatus(false);
@@ -157,77 +83,16 @@ export default function AccessPendingScreen({
           </div>
 
           <div className="inline-block bg-[#E9EFE6] text-[#4A5D48] text-[10px] sm:text-[11px] font-bold tracking-wider uppercase px-2.5 py-0.5 rounded-full mb-2 max-w-full truncate">
-            {isEmailVerified ? 'Purchase Required' : 'Email Verification Required'}
+            Purchase Required
           </div>
 
           <h2 className="font-serif text-lg sm:text-xl font-medium text-[#1A2622] mb-1">
-            Account Status
+            Get Lifetime Access
           </h2>
 
           <p className="text-xs text-[#556953] leading-relaxed mb-3.5 break-words">
             Logged in as <span className="text-[#1A2622] font-semibold break-all inline-block">{user.email}</span>.
           </p>
-
-          {/* Email Verification Card */}
-          <div className="p-3 rounded-xl bg-white border border-[#E0DBCF] text-left text-xs mb-3.5 w-full overflow-hidden box-border">
-            <div className="flex items-center justify-between gap-1.5 mb-1">
-              <span className="font-semibold text-[#1A2622] flex items-center gap-1.5 shrink-0 text-xs">
-                <Mail className="w-3.5 h-3.5 text-[#556953]" />
-                Email Status
-              </span>
-              {isEmailVerified ? (
-                <span className="inline-flex items-center gap-1 text-[10px] sm:text-[11px] text-emerald-700 font-bold shrink-0 bg-emerald-50 px-2 py-0.5 rounded-full border border-emerald-200">
-                  <CheckCircle2 className="w-3 h-3 text-emerald-600" /> Verified
-                </span>
-              ) : (
-                <span className="text-[10px] sm:text-[11px] text-amber-700 font-semibold shrink-0 bg-amber-50 px-2 py-0.5 rounded-full border border-amber-200">
-                  Pending Verification
-                </span>
-              )}
-            </div>
-
-            {isEmailVerified ? (
-              <p className="text-[11px] text-emerald-800 leading-snug mt-1">
-                Your email address has been verified. Complete your purchase below so we can activate your lifetime access.
-              </p>
-            ) : (
-              <div className="mt-2 pt-2 border-t border-[#F0ECE2] space-y-2">
-                <p className="text-[11px] text-[#556953] leading-snug">Open the verification link in your inbox or spam folder, then check your status below.</p>
-                {onRefreshStatus && (
-                  <button
-                    type="button"
-                    onClick={handleCheckStatus}
-                    disabled={checkingStatus}
-                    className="w-full rounded-lg border border-[#67795E] text-[#4A5D48] py-2.5 px-2 text-xs font-semibold hover:bg-[#EBF1E8] disabled:opacity-50 cursor-pointer"
-                  >
-                    {checkingStatus ? 'Checking...' : 'Check Verification Status'}
-                  </button>
-                )}
-                <div className="flex flex-wrap items-center justify-between gap-1.5">
-                  <span className="text-[11px] text-[#556953]">Need a new link?</span>
-                  <button
-                    type="button"
-                    onClick={handleResend}
-                    disabled={resendingEmail || cooldownSeconds > 0}
-                    className="text-[11px] font-semibold text-[#CD8B80] hover:text-[#B66F64] cursor-pointer underline underline-offset-2 shrink-0 disabled:opacity-50 disabled:cursor-not-allowed"
-                  >
-                    {resendingEmail ? 'Sending...' : cooldownSeconds > 0 ? `Resend in ${Math.floor(cooldownSeconds / 60)}:${String(cooldownSeconds % 60).padStart(2, '0')}` : 'Resend Link'}
-                  </button>
-                </div>
-              </div>
-            )}
-
-            {!isEmailVerified && emailNotice && (
-              <p role="status" className="mt-2 text-[11px] text-[#556953] leading-snug bg-[#F9F7F3] p-2 rounded-lg border border-[#EBE7DF]">
-                {emailNotice}
-              </p>
-            )}
-            {!isEmailVerified && statusNotice && (
-              <p role="status" className="mt-2 text-[11px] text-[#556953] leading-snug bg-[#F9F7F3] p-2 rounded-lg border border-[#EBE7DF]">
-                {statusNotice}
-              </p>
-            )}
-          </div>
 
           {/* Access Step Information */}
           <div className="p-3 rounded-xl bg-[#EBF1E8] border border-[#CFDCC9] text-left text-xs mb-3.5 w-full overflow-hidden box-border">
@@ -242,7 +107,6 @@ export default function AccessPendingScreen({
 
           {/* Primary Action Button: Stripe Checkout */}
           <div className="w-full">
-            {isEmailVerified ? (<>
             <a
               href="https://buy.stripe.com/7sY3cu6cn9MC97afr49fW00"
               target="_blank"
@@ -253,14 +117,23 @@ export default function AccessPendingScreen({
               <ExternalLink className="w-3.5 h-3.5 shrink-0" />
             </a>
             <p className="mt-2.5 text-[11px] text-[#556953] leading-relaxed">
-              One payment. Lifetime access. No subscription. Your account will be activated within 24 hours of payment. Please use the same email address at checkout as you used to register.
+              One payment. Lifetime access. No subscription. Use the same email address at checkout as shown above. Your account will be activated within 24 hours of payment.
             </p>
-            </>) : (<>
-              <button type="button" disabled className="w-full bg-[#E1E5DE] text-[#556953] py-3.5 px-4 rounded-xl text-xs font-medium flex items-center justify-center gap-2 cursor-not-allowed">
-                <Lock className="w-3.5 h-3.5 shrink-0" /> Verify email to purchase – £12
+            {onRefreshStatus && (
+              <button
+                type="button"
+                onClick={handleCheckStatus}
+                disabled={checkingStatus}
+                className="mt-3 text-xs font-semibold text-[#4A5D48] hover:text-[#1A2622] underline underline-offset-2 disabled:opacity-50 cursor-pointer"
+              >
+                {checkingStatus ? 'Checking access...' : 'Already paid? Check access status'}
               </button>
-              <p className="mt-2.5 text-[11px] text-[#556953] leading-relaxed">Please verify your email before paying. Lifetime access will be available to purchase once your email address is confirmed.</p>
-            </>)}
+            )}
+            {statusNotice && (
+              <p role="status" className="mt-2 text-[11px] text-[#556953] leading-snug bg-[#F9F7F3] p-2 rounded-lg border border-[#EBE7DF]">
+                {statusNotice}
+              </p>
+            )}
           </div>
 
           {/* Sign Out */}

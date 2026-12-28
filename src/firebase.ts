@@ -7,7 +7,6 @@ import {
   createUserWithEmailAndPassword,
   signInWithEmailAndPassword,
   signInAnonymously,
-  sendEmailVerification,
   sendPasswordResetEmail,
   signInWithRedirect,
   getRedirectResult,
@@ -63,23 +62,6 @@ const isContinueUriError = (err: any): boolean => {
     code === 'auth/invalid-continue-uri' ||
     code === 'auth/missing-continue-uri'
   );
-};
-
-const sendVerificationEmailSafely = async (user: User): Promise<void> => {
-  const actionCodeSettings = getActionCodeSettings();
-  if (!actionCodeSettings) {
-    await sendEmailVerification(user);
-    return;
-  }
-  try {
-    await sendEmailVerification(user, actionCodeSettings);
-  } catch (err: any) {
-    if (isContinueUriError(err)) {
-      await sendEmailVerification(user);
-      return;
-    }
-    throw err;
-  }
 };
 
 export const getStoredGuestPass = (uid?: string | null): string | null => {
@@ -235,24 +217,11 @@ export function getAuthErrorMessage(error: any): string {
 
 /**
  * Register a new user with email and password.
- * Automatically sends email verification and initializes user record in Firestore.
+ * Initializes the unpaid customer record without requiring email verification.
  */
 export const registerWithEmail = async (email: string, password: string) => {
   const userCredential = await createUserWithEmailAndPassword(auth, email.trim(), password);
   const user = userCredential.user;
-
-  // Send verification email and surface any error cleanly instead of pretending it succeeded
-  let verificationEmailSent = false;
-  let verificationError: string | null = null;
-  try {
-    await sendVerificationEmailSafely(user);
-    verificationEmailSent = true;
-  } catch (verifyErr: any) {
-    console.warn('Could not send initial verification email:', verifyErr);
-    verificationError = verifyErr?.code === 'auth/too-many-requests'
-      ? 'Google has temporarily limited verification email requests. Please wait before requesting a new link.'
-      : getAuthErrorMessage(verifyErr);
-  }
 
   // Ensure Firestore user document exists with paid status (owner is auto-approved)
   let profile: any = null;
@@ -264,9 +233,7 @@ export const registerWithEmail = async (email: string, password: string) => {
 
   return {
     user,
-    profile,
-    verificationEmailSent,
-    verificationError
+    profile
   };
 };
 
@@ -299,20 +266,6 @@ export const resetPassword = async (email: string) => {
     }
     throw err;
   }
-};
-
-/**
- * Resend verification email to the current user
- */
-export const resendVerificationEmail = async (user?: User | null) => {
-  const targetUser =
-    auth.currentUser && (!user || auth.currentUser.uid === user.uid)
-      ? auth.currentUser
-      : user;
-  if (!targetUser) {
-    throw new Error('Please sign in again before requesting a new verification link.');
-  }
-  await sendVerificationEmailSafely(targetUser);
 };
 
 /**

@@ -47,7 +47,6 @@ export default function App() {
 
   // Firebase Auth & Customer Access State
   const [currentUser, setCurrentUser] = useState<User | null>(null);
-  const [emailVerified, setEmailVerified] = useState<boolean>(false);
   const [userAccount, setUserAccount] = useState<any>(null);
   const [authLoading, setAuthLoading] = useState(true);
   const [isServerVerifiedGuest, setIsServerVerifiedGuest] = useState(false);
@@ -59,7 +58,6 @@ export default function App() {
   const [inviteProcessing, setInviteProcessing] = useState<boolean>(() => Boolean(pendingInviteTokenRef.current));
   const [inviteError, setInviteError] = useState<string | null>(null);
   const [authNotice, setAuthNotice] = useState<string | null>(null);
-  const [pendingVerificationNotice, setPendingVerificationNotice] = useState<string | null>(null);
 
   const isRefreshingRef = React.useRef(false);
 
@@ -101,9 +99,8 @@ export default function App() {
       // 2. Force refresh security token to obtain latest email_verified claim
       const idToken = await auth.currentUser.getIdToken(true);
       
-      // 3. Keep the genuine Firebase User instance and update emailVerified React state
+      // 3. Keep the genuine Firebase User instance after refreshing the token
       setCurrentUser(auth.currentUser);
-      setEmailVerified(Boolean(auth.currentUser.emailVerified));
 
       // 4. Fetch the latest user profile from Firestore
       const profileDoc = await ensureUserProfileDoc(auth.currentUser);
@@ -185,7 +182,6 @@ export default function App() {
       if (cancelled) return;
       if (res.user) {
         setCurrentUser(res.user);
-        setEmailVerified(Boolean(res.user.emailVerified));
         if (res.profile) {
           setUserAccount(res.profile);
         }
@@ -209,7 +205,6 @@ export default function App() {
   React.useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, async (user) => {
       setCurrentUser(user);
-      setEmailVerified(Boolean(user?.emailVerified));
       if (user) {
         try {
           const profileDoc = await ensureUserProfileDoc(user);
@@ -228,7 +223,6 @@ export default function App() {
       } else {
         setUserAccount(null);
         setIsServerVerifiedGuest(false);
-        setPendingVerificationNotice(null);
       }
       setAuthLoading(false);
     });
@@ -559,10 +553,6 @@ export default function App() {
             if (info?.profile) {
               setUserAccount(info.profile);
             }
-            if (signedInUser) {
-              setEmailVerified(Boolean(signedInUser.emailVerified));
-            }
-            setPendingVerificationNotice(info?.verificationNotice || null);
             const resolvedPaid = Boolean(
               isAccountPaid ||
               isOwnerUser(signedInUser) ||
@@ -592,10 +582,6 @@ export default function App() {
             if (info?.profile) {
               setUserAccount(info.profile);
             }
-            if (signedInUser) {
-              setEmailVerified(Boolean(signedInUser.emailVerified));
-            }
-            setPendingVerificationNotice(info?.verificationNotice || null);
             const resolvedPaid = Boolean(
               isAccountPaid ||
               isOwnerUser(signedInUser) ||
@@ -625,8 +611,6 @@ export default function App() {
       return (
         <AccessPendingScreen 
           user={currentUser}
-          emailVerified={emailVerified}
-          initialEmailNotice={pendingVerificationNotice}
           onRefreshStatus={refreshUserAccount}
         />
       );
