@@ -104,12 +104,13 @@ export default function AuthScreen({ onSuccess, onBackToWelcome, initialNotice }
     try {
       const { user, profile, verificationEmailSent, verificationError } = await registerWithEmail(email, password);
       if (verificationEmailSent) {
-        setSuccessMsg('Account created! A verification link has been sent to your email.');
-        onSuccess({ user, profile, verificationEmailSent: true, verificationNotice: null });
+        const notice = 'Account created! Google accepted your verification email request. Check your inbox and spam folder, then verify your email.';
+        setSuccessMsg(notice);
+        onSuccess({ user, profile, verificationEmailSent: true, verificationNotice: notice });
       } else {
         const notice = verificationError
-          ? `Your account was created, but we could not send the verification email yet: ${verificationError} You can tap Resend Link below.`
-          : 'Your account was created, but we could not confirm email delivery. Please tap Resend Link below.';
+          ? `Your account was created, but we could not request the verification email: ${verificationError}`
+          : 'Your account was created, but we could not confirm the verification email request. Please wait before trying Resend Link.';
         setErrorMsg(notice);
         onSuccess({ user, profile, verificationEmailSent: false, verificationNotice: notice });
       }

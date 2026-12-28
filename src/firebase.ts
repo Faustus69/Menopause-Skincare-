@@ -249,7 +249,9 @@ export const registerWithEmail = async (email: string, password: string) => {
     verificationEmailSent = true;
   } catch (verifyErr: any) {
     console.warn('Could not send initial verification email:', verifyErr);
-    verificationError = getAuthErrorMessage(verifyErr);
+    verificationError = verifyErr?.code === 'auth/too-many-requests'
+      ? 'Google has temporarily limited verification email requests. Please wait before requesting a new link.'
+      : getAuthErrorMessage(verifyErr);
   }
 
   // Ensure Firestore user document exists with paid status (owner is auto-approved)
