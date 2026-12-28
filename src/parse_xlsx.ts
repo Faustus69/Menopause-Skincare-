@@ -1,13 +1,10 @@
-import XLSX from 'xlsx';
-
-const { readFile, utils } = XLSX;
+import readExcelFile from 'read-excel-file/node';
 
 async function findInSheet() {
-  const workbook = readFile('sheet.xlsx');
-  const sheetName = 'Full Ingredient Table';
-  const worksheet = workbook.Sheets[sheetName];
+  const sheets = await readExcelFile('sheet.xlsx');
+  const worksheet = sheets.find(sheet => sheet.sheet === 'Full Ingredient Table');
   if (!worksheet) return;
-  const rows = utils.sheet_to_json(worksheet, { header: 1 }) as any[][];
+  const rows = worksheet.data;
   
   rows.forEach((row, i) => {
     if (!row[2]) return;
