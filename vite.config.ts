@@ -13,6 +13,8 @@ export default defineConfig(() => {
         registerType: 'autoUpdate',
         workbox: {
           maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
+          // Only the actual app entry should receive the cached SPA shell.
+          navigateFallbackAllowlist: [/^\/(?:index\.html)?(?:\?.*)?$/],
         },
         manifest: {
           name: 'The Menopause Skincare Decoder',

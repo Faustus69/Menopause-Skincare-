@@ -11,10 +11,14 @@ import { createServer as createViteServer } from 'vite';
 import { GoogleGenAI, Type } from '@google/genai';
 import { INGREDIENTS_DATA } from './src/data';
 import 'dotenv/config';
+import { registerAgentReadyRoutes, notFound } from './agent-ready.mjs';
 
 async function startServer() {
   const app = express();
   const PORT = Number(process.env.PORT) || 3000;
+
+  // Public discovery routes precede private APIs and the SPA shell.
+  registerAgentReadyRoutes(app, express.json({ limit: '16kb' }));
 
   // Use JSON parsing with a 10MB limit to handle base64 image payloads
   app.use(express.json({ limit: '50mb' }));
@@ -1340,18 +1344,26 @@ WHEN ANALYSING THIS SCANNED PRODUCT:
   if (process.env.NODE_ENV !== 'production') {
     const vite = await createViteServer({
       server: { middlewareMode: true },
-      appType: 'spa'
+      appType: 'custom'
     });
-    // Use Vite's connect instance as middleware
     app.use(vite.middlewares);
+    app.get(['/', '/index.html'], async (req, res, next) => {
+      try {
+        const template = fs.readFileSync(path.join(process.cwd(), 'index.html'), 'utf8');
+        res.type('html').send(await vite.transformIndexHtml(req.originalUrl, template));
+      } catch (error) { next(error); }
+    });
   } else {
     const distPath = path.join(process.cwd(), 'dist');
-    app.use(express.static(distPath));
-    // Serve SPA index.html for unknown routes
-    app.get('*', (req, res) => {
-      res.sendFile(path.join(distPath, 'index.html'));
+    app.get(['/', '/index.html'], (_req, res) => res.sendFile(path.join(distPath, 'index.html')));
+    // Only serve client assets and known PWA files. Never publish server.cjs or its source map.
+    app.use('/assets', express.static(path.join(distPath, 'assets'), { index: false, redirect: false }));
+    app.get(/^\/(?:icon\.svg|manifest\.json|manifest\.webmanifest|registerSW\.js|sw\.js|workbox-[\w-]+\.js)$/, (req, res, next) => {
+      res.sendFile(path.join(distPath, req.path.slice(1)), (error) => { if (error) next(error.status === 404 ? undefined : error); });
     });
   }
+  // Nonexistent pages and API routes must return a genuine HTTP 404.
+  app.use(notFound);
 
   app.listen(PORT, '0.0.0.0', () => {
     console.log(`The Menopause Skincare Decoder server running at http://localhost:${PORT}`);
