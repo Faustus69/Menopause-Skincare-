@@ -154,6 +154,17 @@ export default function WelcomeScreen({ onNavigate, user, onSignInClick }: Welco
           )}
         </div>
 
+        <footer className="mt-6 text-center text-xs text-[#556953]">
+          <nav aria-label="WiseBloom information" className="flex flex-wrap justify-center gap-x-3 gap-y-2">
+            <a className="underline" href="https://wisebloom.co.uk/about.html">About</a>
+            <a className="underline" href="https://wisebloom.co.uk/contact.html">Contact</a>
+            <a className="underline" href="https://wisebloom.co.uk/terms.html">Terms</a>
+            <a className="underline" href="https://wisebloom.co.uk/privacy.html">Privacy</a>
+            <a className="underline" href="https://wisebloom.co.uk/digital-policy.html">Refunds</a>
+          </nav>
+          <a className="inline-block mt-2 underline" href="mailto:contact@wisebloom.co.uk">contact@wisebloom.co.uk</a>
+        </footer>
+
       </div>
     </motion.div>
   );
